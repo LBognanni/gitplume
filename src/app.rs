@@ -227,6 +227,8 @@ pub struct StatusList {
     pub offset: usize,
     /// Highlight last scrolled into view; the wheel scrolls freely until it moves.
     pub followed: Option<usize>,
+    /// First visible column; `ui::render` clamps it.
+    pub scroll_x: usize,
 }
 
 impl StatusList {
@@ -237,6 +239,7 @@ impl StatusList {
             highlight: None,
             offset: 0,
             followed: None,
+            scroll_x: 0,
         }
     }
 
@@ -2352,8 +2355,8 @@ impl App {
     /// The (vertical, horizontal) scroll offsets of a list or tree.
     fn list_axes(&mut self, focus: Focus) -> Option<(&mut usize, Option<&mut usize>)> {
         match focus {
-            Focus::Staged => Some((&mut self.staged.offset, None)),
-            Focus::Unstaged => Some((&mut self.unstaged.offset, None)),
+            Focus::Staged => Some((&mut self.staged.offset, Some(&mut self.staged.scroll_x))),
+            Focus::Unstaged => Some((&mut self.unstaged.offset, Some(&mut self.unstaged.scroll_x))),
             Focus::Commits => Some((&mut self.commits.offset, Some(&mut self.commits.scroll_x))),
             Focus::FilesTree => Some((&mut self.files.offset, Some(&mut self.files.scroll_x))),
             Focus::FindResults => Some((&mut self.find.offset, Some(&mut self.find.scroll_x))),
@@ -2423,6 +2426,7 @@ fn rebuild(list: &mut StatusList, entries: Vec<FileEntry>) {
         .collect();
     let mut rebuilt = StatusList::new(entries);
     rebuilt.offset = list.offset;
+    rebuilt.scroll_x = list.scroll_x;
     for (index, entry) in rebuilt.entries.iter().enumerate() {
         if Some(&entry.path) == highlighted.as_ref() {
             rebuilt.highlight = Some(index);

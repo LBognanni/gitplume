@@ -455,14 +455,33 @@ fn status_section(app: &mut App, area: Rect, side: Side, buf: &mut Buffer) {
     }
 }
 
+/// Width of the `[ ] ` checkbox pinned to the left of status rows.
+const CHECKBOX: u16 = 4;
+
 /// Draw the visible rows of a status list with their states and row actions.
 fn status_rows(app: &mut App, side: Side, focused: bool, area: Rect, buf: &mut Buffer) {
     let list = match side {
         Side::Staged => &mut app.staged,
         Side::Unstaged => &mut app.unstaged,
     };
-    let count = list.entries.len();
-    let (area, vbar, _) = scrollbar_layout(area, count, 0);
+    // The part after the pinned `[ ] ` checkbox, which scrolls horizontally.
+    let labels: Vec<String> = list
+        .entries
+        .iter()
+        .map(|entry| match &entry.unsupported_reason {
+            Some(reason) => format!("{} {} - {reason}", entry.status, entry.path),
+            None => format!("{} {}", entry.status, entry.path),
+        })
+        .collect();
+    let actions: &[Action] = match side {
+        Side::Staged => &[Action::Unstage],
+        Side::Unstaged => &[Action::Stage, Action::Discard],
+    };
+    let count = labels.len();
+    // Room past the longest path so its end can scroll clear of the row buttons.
+    let width = labels.iter().map(|l| l.width()).max().unwrap_or(0) + 3 * actions.len();
+    let (area, vbar, hbar) = scrollbar_layout(area, count, CHECKBOX as usize + width);
+    let window_x = area.width.saturating_sub(CHECKBOX) as usize;
     let height = area.height as usize;
     follow(
         &mut list.offset,
@@ -471,15 +490,22 @@ fn status_rows(app: &mut App, side: Side, focused: bool, area: Rect, buf: &mut B
         count,
         height,
     );
-    let offset = list.offset;
+    list.scroll_x = list.scroll_x.min(width.saturating_sub(window_x));
+    let (offset, scroll_x) = (list.offset, list.scroll_x);
     let mut hits = Vec::new();
+    let focus = match side {
+        Side::Staged => Focus::Staged,
+        Side::Unstaged => Focus::Unstaged,
+    };
     if let Some(bar) = vbar {
         render_scrollbar(buf, bar, true, count, height, offset, None);
-        let focus = match side {
-            Side::Staged => Focus::Staged,
-            Side::Unstaged => Focus::Unstaged,
-        };
         let scrollbar = Scrollbar::new(bar, true, count, height);
+        hits.push((bar, Target::Scrollbar(focus, scrollbar)));
+    }
+    if let Some(bar) = hbar {
+        let (size, window) = (CHECKBOX as usize + width, area.width as usize);
+        render_hbar(buf, bar, vbar, size, window, scroll_x);
+        let scrollbar = Scrollbar::new(bar, false, size, window);
         hits.push((bar, Target::Scrollbar(focus, scrollbar)));
     }
     let hover = app.hover;
@@ -508,15 +534,17 @@ fn status_rows(app: &mut App, side: Side, focused: bool, area: Rect, buf: &mut B
         } else {
             Style::new().fg(theme::TEXT).bg(theme::SURFACE)
         };
-        let label = match &entry.unsupported_reason {
-            Some(reason) => format!("[!] {} {} - {reason}", entry.status, entry.path),
-            None => {
-                let mark = if list.checked[index] { 'x' } else { ' ' };
-                format!("[{mark}] {} {}", entry.status, entry.path)
-            }
+        let mark = match (&entry.unsupported_reason, list.checked[index]) {
+            (Some(_), _) => "[!] ",
+            (None, true) => "[x] ",
+            (None, false) => "[ ] ",
         };
+        let [checkbox, text] =
+            Layout::horizontal([Constraint::Length(CHECKBOX), Constraint::Fill(1)]).areas(rect);
         buf.set_style(rect, style);
-        Span::styled(label, style).render(rect, buf);
+        Span::styled(mark, style).render(checkbox, buf);
+        let label = Line::styled(labels[index].as_str(), style);
+        render_window(label, scroll_x, width, text, buf);
         hits.push((rect, Target::Row(side, index)));
         if entry.unsupported_reason.is_some() {
             continue;
@@ -531,10 +559,6 @@ fn status_rows(app: &mut App, side: Side, focused: bool, area: Rect, buf: &mut B
         if !(hovered || highlighted && focused) {
             continue;
         }
-        let actions: &[Action] = match side {
-            Side::Staged => &[Action::Unstage],
-            Side::Unstaged => &[Action::Stage, Action::Discard],
-        };
         let mut x = rect
             .right()
             .saturating_sub(3 * actions.len() as u16)
@@ -720,8 +744,9 @@ fn tree_rows(
 ) -> Vec<(Rect, Result<usize, Scrollbar>)> {
     let count = lines.len();
     let width = lines.iter().map(Line::width).max().unwrap_or(0);
-    let (area, vbar, hbar) = scrollbar_layout(area, count, width);
-    let (window_x, height) = (area.width as usize, area.height as usize);
+    let (area, vbar, hbar) = scrollbar_layout(area, count, CHECKBOX as usize + width);
+    let window_x = area.width.saturating_sub(CHECKBOX) as usize;
+    let height = area.height as usize;
     follow(offset, followed, cursor, count, height);
     *scroll_x = (*scroll_x).min(width.saturating_sub(window_x));
     let mut hits = Vec::new();
@@ -741,29 +766,7 @@ fn tree_rows(
         } else {
             Style::new().fg(theme::TEXT).bg(theme::SURFACE)
         };
-        // Render the whole row off screen, then copy the visible window.
-        let full = Rect::new(
-            0,
-            0,
-            (width.max(*scroll_x + window_x)).min(u16::MAX as usize) as u16,
-            1,
-        );
-        let mut row = Buffer::empty(full);
-        line.style(style).render(full, &mut row);
-        let start = (*scroll_x).min((full.width - rect.width) as usize) as u16;
-        for dx in 0..rect.width {
-            let mut cell = row[(start + dx, 0)].clone();
-            // A wide glyph cut by either edge shows as a blank cell.
-            // Ratatui resets a wide glyph's hidden cell, dropping its style,
-            // so a left cut takes the glyph's cell instead.
-            if dx == 0 && start > 0 && row[(start - 1, 0)].symbol().width() > 1 {
-                cell = row[(start - 1, 0)].clone();
-                cell.set_symbol(" ");
-            } else if dx + 1 == rect.width && cell.symbol().width() > 1 {
-                cell.set_symbol(" ");
-            }
-            buf[(rect.x + dx, rect.y)] = cell;
-        }
+        render_window(line.style(style), *scroll_x, width, rect, buf);
         hits.push((rect, Ok(index)));
     }
     if let Some(bar) = vbar {
@@ -771,22 +774,63 @@ fn tree_rows(
         hits.push((bar, Err(Scrollbar::new(bar, true, count, height))));
     }
     if let Some(bar) = hbar {
-        render_scrollbar(
-            buf,
-            bar,
-            false,
-            width,
-            window_x,
-            *scroll_x,
-            Some(theme::SURFACE),
-        );
+        render_hbar(buf, bar, vbar, width, window_x, *scroll_x);
         hits.push((bar, Err(Scrollbar::new(bar, false, width, window_x))));
     }
-    if let (Some(v), Some(h)) = (vbar, hbar) {
-        buf[(v.x, h.y)].reset();
-        buf[(v.x, h.y)].set_bg(theme::SCROLLBAR_BACKGROUND);
-    }
     hits
+}
+
+/// Draw the horizontal scrollbar of a list or tree, filling the corner
+/// next to its vertical scrollbar.
+fn render_hbar(
+    buf: &mut Buffer,
+    bar: Rect,
+    vbar: Option<Rect>,
+    width: usize,
+    window: usize,
+    scroll_x: usize,
+) {
+    render_scrollbar(
+        buf,
+        bar,
+        false,
+        width,
+        window,
+        scroll_x,
+        Some(theme::SURFACE),
+    );
+    if let Some(v) = vbar.filter(|_| !bar.is_empty()) {
+        buf[(v.x, bar.y)].reset();
+        buf[(v.x, bar.y)].set_bg(theme::SCROLLBAR_BACKGROUND);
+    }
+}
+
+/// Draw `line` into the one-row `rect`, scrolled `scroll_x` cells into a row
+/// `width` cells wide.
+fn render_window(line: Line, scroll_x: usize, width: usize, rect: Rect, buf: &mut Buffer) {
+    // Render the whole row off screen, then copy the visible window.
+    let full = Rect::new(
+        0,
+        0,
+        (width.max(scroll_x + rect.width as usize)).min(u16::MAX as usize) as u16,
+        1,
+    );
+    let mut row = Buffer::empty(full);
+    line.render(full, &mut row);
+    let start = scroll_x.min((full.width - rect.width) as usize) as u16;
+    for dx in 0..rect.width {
+        let mut cell = row[(start + dx, 0)].clone();
+        // A wide glyph cut by either edge shows as a blank cell.
+        // Ratatui resets a wide glyph's hidden cell, dropping its style,
+        // so a left cut takes the glyph's cell instead.
+        if dx == 0 && start > 0 && row[(start - 1, 0)].symbol().width() > 1 {
+            cell = row[(start - 1, 0)].clone();
+            cell.set_symbol(" ");
+        } else if dx + 1 == rect.width && cell.symbol().width() > 1 {
+            cell.set_symbol(" ");
+        }
+        buf[(rect.x + dx, rect.y)] = cell;
+    }
 }
 
 const EXPANDED: &str = "▼ ";

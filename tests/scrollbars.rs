@@ -340,3 +340,34 @@ fn a_wide_glyph_cut_by_the_left_edge_keeps_the_cursor_row_background() {
     }
     assert!(cut, "{}", harness.screen());
 }
+
+#[test]
+fn wheel_scrolls_long_status_paths_horizontally() {
+    let path =
+        |name| format!("{name}/very/long/directory/path/that/overflows/the/sidebar/file.txt");
+    let (staged, unstaged) = (path("staged"), path("unstaged"));
+    let mut harness = Harness::new(Ok(state(&[&staged], &[&unstaged])));
+    for label in ["staged/very", "unstaged/very"] {
+        let (x, y) = harness.at(label);
+        assert!(
+            !harness.line(y).contains("file.txt"),
+            "{}",
+            harness.screen()
+        );
+        let bottom = (y..).find(|&y| harness.line(y).starts_with('└')).unwrap() - 1;
+        assert_eq!(
+            harness.buffer()[(1, bottom)].symbol(),
+            "▄",
+            "horizontal bar"
+        );
+        for _ in 0..20 {
+            harness.scroll(MouseEventKind::ScrollRight, (x + 4, y));
+        }
+        assert!(!harness.line(y).contains("very"), "{}", harness.screen());
+        assert!(harness.line(y).starts_with("│[ ] "), "{}", harness.screen());
+        assert!(harness.line(y).contains("file.txt"), "{}", harness.screen());
+        harness.click((2, y));
+        harness.mouse_up((2, y));
+        assert!(harness.line(y).starts_with("│[x] "), "{}", harness.screen());
+    }
+}
