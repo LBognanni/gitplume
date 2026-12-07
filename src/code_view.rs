@@ -7,6 +7,7 @@ use ratatui::style::{Color, Style};
 use unicode_width::UnicodeWidthChar;
 
 use crate::document::Document;
+use crate::picture::Picture;
 use crate::theme;
 
 const TAB: usize = 8;
@@ -342,6 +343,11 @@ impl CodeView {
 
     pub fn document(&self) -> &Document {
         &self.doc
+    }
+
+    /// The document's picture, drawn by the caller over the (empty) rows.
+    pub fn picture_mut(&mut self) -> Option<&mut Picture> {
+        self.doc.picture.as_mut()
     }
 
     /// Replace the document, clear the selection, and reset scroll to (0, 0).

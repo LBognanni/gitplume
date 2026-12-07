@@ -1,7 +1,7 @@
 //! Full-terminal handoff to a user-configured external editor.
 
 use std::ffi::OsString;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -13,6 +13,18 @@ use crossterm::terminal::{
 };
 
 use crate::runtime::Tui;
+
+/// Whether `path` is an image, or a file with a NUL byte in its first 8000
+/// bytes (Git's own heuristic); unreadable files count as text.
+pub fn is_binary(path: &Path) -> bool {
+    if crate::picture::is_image(path) {
+        return true;
+    }
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(8000).read_to_end(&mut head))
+        .is_ok_and(|_| head.contains(&0))
+}
 
 // A cooked terminal sends Ctrl+C to both processes in the foreground group.
 // Let the editor handle it without terminating gitplume before it restores the UI.

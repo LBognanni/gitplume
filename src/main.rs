@@ -7,7 +7,7 @@ use crossterm::execute;
 use crossterm::terminal::{EnterAlternateScreen, enable_raw_mode};
 use gitplume::app::App;
 use gitplume::git::{CliGit, SystemRunner};
-use gitplume::runtime;
+use gitplume::{picture, runtime};
 
 fn main() -> io::Result<ExitCode> {
     if std::env::args().nth(1).as_deref() == Some("--version") {
@@ -33,7 +33,12 @@ fn main() -> io::Result<ExitCode> {
         restore(info);
     }));
     enable_raw_mode()?;
-    let result = execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)
+    // On the alternate screen, so a terminal that echoes the query leaves no
+    // trace in scrollback; before mouse capture and the input loop, so nothing
+    // else reads the replies.
+    let result = execute!(io::stdout(), EnterAlternateScreen)
+        .map(|()| picture::detect_protocol())
+        .and_then(|()| execute!(io::stdout(), EnableMouseCapture))
         .and_then(|()| runtime::terminal())
         .and_then(|mut terminal| runtime::run(&mut terminal, Arc::new(git), app));
     let _ = execute!(io::stdout(), DisableMouseCapture);

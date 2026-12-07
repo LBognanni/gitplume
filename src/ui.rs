@@ -966,9 +966,15 @@ fn render_view(view: &mut CodeView, area: Rect, buf: &mut Buffer) {
             cell.bg = theme::DIFF_BACKGROUND;
         }
     }
+    if let Some(picture) = view.picture_mut() {
+        picture.render(area, buf);
+    }
 }
 
-/// Blend every cell in `area` 70% toward the canvas color.
+/// The character Kitty draws image cells with.
+const KITTY_PLACEHOLDER: char = '\u{10EEEE}';
+
+/// Blend every cell in `area` 70% toward the canvas color, except Kitty image cells.
 fn dim(area: Rect, buf: &mut Buffer) {
     fn blend(color: Color, fallback: Color) -> Color {
         let (Color::Rgb(r, g, b), Color::Rgb(cr, cg, cb)) = (
@@ -986,6 +992,10 @@ fn dim(area: Rect, buf: &mut Buffer) {
     }
     for position in area.positions() {
         let cell = &mut buf[position];
+        // Kitty image cells carry the image id in their foreground color.
+        if cell.symbol().contains(KITTY_PLACEHOLDER) {
+            continue;
+        }
         cell.fg = blend(cell.fg, theme::TEXT);
         cell.bg = blend(cell.bg, theme::CANVAS);
     }
@@ -1306,5 +1316,23 @@ fn render_toasts(app: &mut App, area: Rect, buf: &mut Buffer) {
             .render(rect, buf);
         app.hits.push((rect, Target::Toast(toast.id)));
         bottom = rect.y;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dim_leaves_kitty_image_cells_alone() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 2, 1));
+        let image_id = Color::Rgb(0, 0, 7);
+        buf[(0, 0)].set_symbol("\u{10EEEE}").set_fg(image_id);
+        buf[(1, 0)].set_symbol("x").set_fg(image_id);
+
+        dim(buf.area, &mut buf);
+
+        assert_eq!(buf[(0, 0)].fg, image_id, "image cell keeps its id");
+        assert_ne!(buf[(1, 0)].fg, image_id, "text cell is dimmed");
     }
 }

@@ -2104,7 +2104,15 @@ impl App {
                 if key.kind == KeyEventKind::Press
                     && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
             {
-                return self.edit_target().map(Effect::Edit).into_iter().collect();
+                let Some(path) = self.edit_target() else {
+                    return Vec::new();
+                };
+                if crate::editor::is_binary(&path) {
+                    let body = "Binary files cannot be edited.";
+                    self.notify(Some("Could not edit file"), body, Severity::Warning);
+                    return Vec::new();
+                }
+                return vec![Effect::Edit(path)];
             }
             KeyCode::Char('q') => return vec![Effect::Quit],
             KeyCode::Char('r') => return self.refresh_all(),
@@ -2440,6 +2448,7 @@ fn rebuild(list: &mut StatusList, entries: Vec<FileEntry>) {
 /// Whether two documents show the same rows and changes.
 fn same_document(a: &Document, b: &Document) -> bool {
     a.changes == b.changes
+        && a.picture == b.picture
         && a.rows.len() == b.rows.len()
         && a.rows
             .iter()

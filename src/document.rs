@@ -8,6 +8,7 @@ use ratatui::text::{Line, Span};
 
 use crate::diff::{self, Kind};
 use crate::highlight::{Source, detect};
+use crate::picture::{self, Picture};
 use crate::theme;
 
 pub const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
@@ -41,6 +42,8 @@ pub struct Document {
     pub removals: usize,
     pub wrap_indent: usize,
     sides: Vec<Source>,
+    /// An image shown in place of the rows.
+    pub picture: Option<Picture>,
 }
 
 impl std::fmt::Debug for Document {
@@ -59,6 +62,15 @@ impl Document {
             removals: 0,
             wrap_indent: 0,
             sides: Vec::new(),
+            picture: None,
+        }
+    }
+
+    /// A document showing `picture` and no rows.
+    pub fn image(picture: Picture) -> Self {
+        Self {
+            picture: Some(picture),
+            ..Self::empty()
         }
     }
 
@@ -77,6 +89,7 @@ impl Document {
             removals: 0,
             wrap_indent: 0,
             sides: Vec::new(),
+            picture: None,
         }
     }
 
@@ -208,11 +221,18 @@ pub fn diff_document(path: &str, patch: &str) -> Document {
         removals: rows.iter().filter(|row| row.kind == Kind::Remove).count(),
         wrap_indent: 2 * width + 5,
         sides,
+        picture: None,
     }
 }
 
 /// Read and prepare a bounded UTF-8 text file preview.
 pub fn load_preview(path: &Path) -> Document {
+    if picture::is_image(path) {
+        return match Picture::load(path) {
+            Ok(picture) => Document::image(picture),
+            Err(message) => Document::message(message),
+        };
+    }
     const TOO_LARGE: &str = "File is too large to preview (maximum 1 MiB).";
     let read = || -> std::io::Result<Result<Vec<u8>, &'static str>> {
         let metadata = path.symlink_metadata()?;
@@ -269,6 +289,7 @@ pub fn load_preview(path: &Path) -> Document {
         removals: 0,
         wrap_indent: width + 3,
         sides: vec![side],
+        picture: None,
     }
 }
 
@@ -700,6 +721,34 @@ index 1111111..2222222 100644
             let doc = load_preview(&temp_file(name, contents));
             assert_eq!(plains(&doc), [message]);
         }
+    }
+
+    #[test]
+    fn image_preview_shows_a_picture_instead_of_rows() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(4, 4)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+
+        let doc = load_preview(&temp_file("logo.png", png.get_ref()));
+
+        assert!(doc.picture.is_some());
+        assert!(doc.rows.is_empty());
+    }
+
+    #[test]
+    fn image_preview_explains_unreadable_images() {
+        let corrupt = temp_file("corrupt.png", b"not an image");
+        let gone = corrupt.with_file_name("gone.png");
+
+        assert_eq!(
+            plains(&load_preview(&corrupt)),
+            ["Image could not be decoded."]
+        );
+        assert_eq!(
+            plains(&load_preview(&gone)),
+            ["File is no longer available."]
+        );
     }
 
     #[test]

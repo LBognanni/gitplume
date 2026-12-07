@@ -28,6 +28,26 @@ fn request(harness: &mut Harness) -> Vec<PathBuf> {
 }
 
 #[test]
+fn binary_files_are_not_sent_to_the_editor() {
+    let dir = TempDir::new("editor-binary");
+    // An image by extension, and a file with a NUL byte.
+    std::fs::write(dir.0.join("logo.png"), "not decoded here").unwrap();
+    std::fs::write(dir.0.join("data.bin"), b"head\0tail").unwrap();
+    let mut harness = Harness::launched(&dir.0, &dir.0, &["data.bin", "logo.png"]);
+    harness.press(KeyCode::Char('2'));
+
+    for name in ["data.bin", "logo.png"] {
+        harness.click(harness.at(name));
+        assert!(request(&mut harness).is_empty(), "{name}");
+        let screen = harness.screen();
+        assert!(
+            screen.contains("Binary files cannot be edited."),
+            "{screen}"
+        );
+    }
+}
+
+#[test]
 fn lowercase_e_edits_the_open_file_on_the_files_tab() {
     let dir = TempDir::new("editor-shortcut");
     let cwd = dir.0.join("subdir");

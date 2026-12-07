@@ -12,6 +12,8 @@ and stage or discard it, without leaving the terminal.
   any file they changed.
 - **Files**: browse every file in the repository, preview it with highlighting,
   or jump to one by name.
+- **Images**: PNG, JPEG, GIF, and WebP files show as pictures in the Files
+  preview, and changed images show as they are now in the Changes tab.
 - **Live**: the status and history update on their own as you edit, commit, or
   switch branches.
 - **Keyboard and mouse**: click, hover for row actions, drag dividers to
@@ -36,6 +38,14 @@ With a Rust toolchain, you can also install it from crates.io:
 gitplume used to be called gitpane. Upgrading? Delete the old `gitpane` binary
 from `~/.local/bin`, or run `uv tool uninstall gitpane` if you had the Python
 version.
+
+### Recommended terminal
+
+gitplume works in any modern terminal, but looks best in
+[Ghostty](https://ghostty.org/), where images show at full resolution and stay
+correctly layered under popups. Other terminals with the Kitty graphics
+protocol should work much the same. Elsewhere, images are drawn with colored
+half-block characters: recognizable, but blurry.
 
 ## Usage
 
@@ -90,6 +100,7 @@ GITPLUME_EDITOR='nvim' gitplume
 GITPLUME_EDITOR='code --wait' gitplume
 ```
 
+Binary files, including images, are not opened in the editor.
 Quoted command arguments are supported; shell expansions and operators are not.
 The file path is appended as a separate argument. GUI editors need their wait
 option so gitplume resumes only after editing is finished.
@@ -97,9 +108,11 @@ option so gitplume resumes only after editing is finished.
 ## Limitations
 
 gitplume stages whole files only: no hunk or line staging yet. It doesn't
-make commits, resolve conflicts, handle renames, or preview binary files. An
-open file preview does not reload if its own file changes underneath it;
-reselect it to see the current content.
+make commits, resolve conflicts, handle renames, or preview binary files other
+than images. Changed images show only their current version, not a
+before-and-after comparison, and images in History are not shown. An open file
+preview does not reload if its own file changes underneath it; reselect it to
+see the current content.
 
 ## Contributing
 

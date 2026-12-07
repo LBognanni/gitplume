@@ -9,6 +9,7 @@ pub mod highlight;
 pub mod icons;
 pub mod layout;
 pub mod model;
+pub mod picture;
 pub mod runtime;
 pub mod theme;
 pub mod ui;

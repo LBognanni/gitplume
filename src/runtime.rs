@@ -12,9 +12,10 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
 use crate::app::{Action, App, Effect, Event, Job};
-use crate::document::{diff_document, load_preview};
+use crate::document::{Document, diff_document, load_preview};
 use crate::git::{GitApi, GitError};
 use crate::model::{DiffEntry, FileEntry};
+use crate::picture::{self, Picture};
 use crate::ui;
 use crate::watcher;
 
@@ -88,11 +89,20 @@ pub fn run_job(git: &dyn GitApi, job: Job) -> Event {
                 DiffEntry::File(file) => &file.path,
                 DiffEntry::Commit(file) => &file.path,
             };
+            // A working-tree change to an image shows the image as it is on disk
+            // now, alone: no gutter, rows, or change counts from the patch.
+            let image = matches!(entry, DiffEntry::File(_)) && picture::is_image(Path::new(path));
             Event::Diff {
                 token,
-                result: git
-                    .diff(&root, &entry)
-                    .map(|patch| diff_document(path, &patch)),
+                result: git.diff(&root, &entry).map(|patch| {
+                    match image
+                        .then(|| Picture::load(&root.join(path)).ok())
+                        .flatten()
+                    {
+                        Some(picture) => Document::image(picture),
+                        None => diff_document(path, &patch),
+                    }
+                }),
             }
         }
         Job::History { root, token } => Event::History {
