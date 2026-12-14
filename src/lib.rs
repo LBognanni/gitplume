@@ -4,6 +4,7 @@ pub mod diff;
 pub mod document;
 pub mod editor;
 pub mod find;
+mod gherkin;
 pub mod git;
 pub mod highlight;
 pub mod icons;

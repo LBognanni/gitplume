@@ -3,6 +3,7 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 
+use crate::gherkin;
 use ratatui::style::Color;
 use tree_sitter::{Language, Parser, Query, QueryCursor, StreamingIterator, Tree};
 
@@ -36,9 +37,11 @@ pub enum Lang {
     Zig,
     Glsl,
     PowerShell,
+    /// Highlighted line by line (see `crate::gherkin`), without a tree-sitter grammar.
+    Gherkin,
 }
 
-const LANG_COUNT: usize = Lang::PowerShell as usize + 1;
+const LANG_COUNT: usize = Lang::Gherkin as usize + 1;
 
 impl Lang {
     fn from_name(name: &str) -> Option<Self> {
@@ -88,6 +91,7 @@ impl Lang {
             "zig" | "zon" => Self::Zig,
             "glsl" | "vert" | "frag" | "geom" | "tesc" | "tese" | "comp" => Self::Glsl,
             "ps1" | "psm1" | "psd1" => Self::PowerShell,
+            "feature" => Self::Gherkin,
             _ => return None,
         })
     }
@@ -233,6 +237,7 @@ impl Lang {
                 tree_sitter_powershell::LANGUAGE.into(),
                 vec![tree_sitter_powershell::HIGHLIGHTS_QUERY],
             ),
+            Self::Gherkin => unreachable!("Gherkin is highlighted line by line"),
         }
     }
 
@@ -292,11 +297,18 @@ pub fn capture_color(name: &str) -> Color {
     }
 }
 
-/// One side of a document: its source, line starts, and syntax tree.
+enum Syntax {
+    Plain,
+    Tree(Tree, &'static Grammar),
+    /// Gherkin, with which lines sit inside a doc string.
+    Gherkin(Vec<bool>),
+}
+
+/// One side of a document: its source, line starts, and syntax.
 pub struct Source {
     text: String,
     line_starts: Vec<usize>,
-    tree: Option<(Tree, &'static Grammar)>,
+    syntax: Syntax,
 }
 
 impl Source {
@@ -305,18 +317,22 @@ impl Source {
         let text = lines.join("\n");
         let mut line_starts = vec![0];
         line_starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
-        let tree = lang
-            .and_then(Lang::grammar)
-            .filter(|_| !text.is_empty())
-            .and_then(|grammar| {
-                let mut parser = Parser::new();
-                parser.set_language(&grammar.language).ok()?;
-                Some((parser.parse(&text, None)?, grammar))
-            });
+        let syntax = match lang {
+            Some(Lang::Gherkin) => Syntax::Gherkin(gherkin::doc_strings(lines)),
+            _ => lang
+                .and_then(Lang::grammar)
+                .filter(|_| !text.is_empty())
+                .and_then(|grammar| {
+                    let mut parser = Parser::new();
+                    parser.set_language(&grammar.language).ok()?;
+                    Some(Syntax::Tree(parser.parse(&text, None)?, grammar))
+                })
+                .unwrap_or(Syntax::Plain),
+        };
         Self {
             text,
             line_starts,
-            tree,
+            syntax,
         }
     }
 
@@ -330,7 +346,7 @@ impl Source {
 
     /// Captures `(byte range, pattern index, color)` found by a query limited to one line.
     fn captures(&self, line: usize) -> Vec<(Range<usize>, usize, Color)> {
-        let Some((tree, grammar)) = &self.tree else {
+        let Syntax::Tree(tree, grammar) = &self.syntax else {
             return Vec::new();
         };
         let names = grammar.query.capture_names();
@@ -359,6 +375,9 @@ impl Source {
     /// identical ranges the lowest pattern index wins.
     pub fn highlight_line(&self, line: usize) -> Vec<(Range<usize>, Color)> {
         let bounds = self.line_range(line);
+        if let Syntax::Gherkin(doc_strings) = &self.syntax {
+            return gherkin::line(&self.text[bounds], doc_strings[line]);
+        }
         let mut captures = self.captures(line);
         captures.sort_by_key(|(range, pattern, _)| std::cmp::Reverse((range.len(), *pattern)));
         let mut colors: Vec<Option<Color>> = vec![None; bounds.len()];
@@ -414,13 +433,14 @@ mod tests {
         Lang::Zig,
         Lang::Glsl,
         Lang::PowerShell,
+        Lang::Gherkin,
     ];
 
     #[test]
     fn every_registered_language_has_a_working_grammar_and_query() {
         let broken: Vec<Lang> = ALL
             .into_iter()
-            .filter(|lang| lang.grammar().is_none())
+            .filter(|lang| *lang != Lang::Gherkin && lang.grammar().is_none())
             .collect();
         assert_eq!(broken, []);
     }
@@ -455,6 +475,7 @@ mod tests {
             ("script.ps1", Lang::PowerShell),
             ("module.psm1", Lang::PowerShell),
             ("module.psd1", Lang::PowerShell),
+            ("features/login.feature", Lang::Gherkin),
             ("script.sh", Lang::Bash),
             ("script.bash", Lang::Bash),
             ("script.zsh", Lang::Bash),
